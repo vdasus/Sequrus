@@ -114,6 +114,9 @@ Command-line parsing uses [Optionus](https://www.nuget.org/packages/Optionus).
 
 Secrets are never accepted as arguments, because arguments stay in shell history and process lists.
 They are read from a hidden prompt, or from stdin when input is redirected.
+`encrypt` and `keygen --password` ask twice at the prompt and stop if the entries differ.
+Redirected stdin and stdout use UTF-8 on every platform, whatever the console code page.
+`reencrypt` passes the text around the tokens through byte for byte, in any encoding.
 
 ## Build and test
 

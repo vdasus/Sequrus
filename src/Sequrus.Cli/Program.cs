@@ -7,6 +7,14 @@ const string KEY_NOTE = "SEQURUS_KEY holds one key or a comma-separated list \"n
 const string SECRET_NOTE = "Secrets are never taken from arguments (they would stay in shell history and process lists): "
     + "they are read from a hidden prompt, or from stdin when redirected.";
 
+// Redirected streams use UTF-8, not the console encodings: on Windows those are the OEM code page,
+// which would change non-ASCII secrets on the way in and decrypted text on the way out.
+var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+if (Console.IsOutputRedirected)
+{
+    Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+}
+
 var usePassword = false;
 string? salt = null;
 
@@ -41,7 +49,7 @@ var suite = new CommandSet("sequrus")
             }
 
             var saltBytes = salt is null ? SequrusKey.GenerateSalt() : Convert.FromBase64String(salt);
-            var key = SequrusKey.DeriveFromPassword(ReadSecret("Password: "), saltBytes);
+            var key = SequrusKey.DeriveFromPassword(ReadSecret("Password: ", confirm: true), saltBytes);
             Console.WriteLine($"key:  {key}");
             Console.WriteLine($"salt: {Convert.ToBase64String(saltBytes)}");
         },
@@ -52,7 +60,7 @@ var suite = new CommandSet("sequrus")
         Run = rest =>
         {
             NoArguments(rest);
-            Console.WriteLine(SequrusCipher.FromEnvironment().Encrypt(ReadSecret("Secret: ")));
+            Console.WriteLine(SequrusCipher.FromEnvironment().Encrypt(ReadSecret("Secret: ", confirm: true)));
         },
     },
     new Command("decrypt", "Decrypt an sq1: value")
@@ -71,7 +79,11 @@ var suite = new CommandSet("sequrus")
         {
             NoArguments(rest);
             var cipher = SequrusCipher.FromEnvironment();
-            Console.Write(SequrusCipher.ReplaceTokens(Console.In.ReadToEnd(), cipher.Reencrypt));
+            // Latin1 maps every byte to one char and back, so the text around the ASCII tokens passes through byte for byte,
+            // whatever its encoding (UTF-8 with or without BOM, a legacy code page).
+            using var input = new StreamReader(Console.OpenStandardInput(), Encoding.Latin1, detectEncodingFromByteOrderMarks: false);
+            using var output = new StreamWriter(Console.OpenStandardOutput(), Encoding.Latin1);
+            output.Write(SequrusCipher.ReplaceTokens(input.ReadToEnd(), cipher.Reencrypt));
         },
     },
 };
@@ -102,17 +114,30 @@ static void NoArguments(IEnumerable<string> rest)
     }
 }
 
-static string ReadSecret(string prompt)
+// confirm: the hidden prompt asks twice, because a mistyped password gives a key that cannot be derived again.
+static string ReadSecret(string prompt, bool confirm = false)
 {
     if (Console.IsInputRedirected)
     {
         // Drop only the one trailing line break added by echo/heredoc; a secret may end with its own.
-        var text = Console.In.ReadToEnd();
+        using var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var text = reader.ReadToEnd();
         return text.EndsWith("\r\n", StringComparison.Ordinal) ? text[..^2]
             : text.EndsWith('\n') ? text[..^1]
             : text;
     }
 
+    var secret = ReadHidden(prompt);
+    if (confirm && ReadHidden("Repeat: ") != secret)
+    {
+        throw new InvalidOperationException("The two entries do not match; nothing was written.");
+    }
+
+    return secret;
+}
+
+static string ReadHidden(string prompt)
+{
     Console.Error.Write(prompt);
     var sb = new StringBuilder();
     while (true)
