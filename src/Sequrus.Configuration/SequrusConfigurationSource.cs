@@ -28,6 +28,7 @@ internal sealed class SequrusConfigurationProvider : ConfigurationProvider, IDis
     private readonly IConfigurationRoot _inner;
     private readonly ISequrus _sequrus;
     private readonly IDisposable _reloadSubscription;
+    private bool _loaded;
 
     public SequrusConfigurationProvider(IConfigurationRoot inner, ISequrus sequrus)
     {
@@ -37,7 +38,7 @@ internal sealed class SequrusConfigurationProvider : ConfigurationProvider, IDis
         {
             try
             {
-                Load();
+                DecryptAll();
             }
             catch (CryptographicException)
             {
@@ -50,6 +51,21 @@ internal sealed class SequrusConfigurationProvider : ConfigurationProvider, IDis
     }
 
     public override void Load()
+    {
+        // The first call follows Build(), which has just loaded the sources; later calls come from IConfigurationRoot.Reload().
+        if (_loaded)
+        {
+            foreach (var provider in _inner.Providers)
+            {
+                provider.Load();
+            }
+        }
+
+        _loaded = true;
+        DecryptAll();
+    }
+
+    private void DecryptAll()
     {
         var data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in _inner.AsEnumerable())

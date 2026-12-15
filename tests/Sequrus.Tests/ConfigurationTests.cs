@@ -85,6 +85,23 @@ public class ConfigurationTests
         config["Key"].Should().Be("v1");
     }
 
+    [Fact]
+    [Trait("Category", "Integration")]
+    [Trait("Priority", "High")]
+    public void ExplicitReload_ReadsSourcesAgain()
+    {
+        // Like environment variables: the source changes without a reload token.
+        var source = new ReloadableSource();
+        source.Provider.Stored = _cipher.Encrypt("v1");
+        var config = new ConfigurationBuilder().Add(source).AddSequrus(_cipher).Build();
+        config["Key"].Should().Be("v1");
+
+        source.Provider.Stored = _cipher.Encrypt("v2");
+        config.Reload();
+
+        config["Key"].Should().Be("v2");
+    }
+
     private sealed class ReloadableSource : IConfigurationSource
     {
         public ReloadableProvider Provider { get; } = new();
@@ -94,6 +111,16 @@ public class ConfigurationTests
 
     private sealed class ReloadableProvider : ConfigurationProvider
     {
+        public string? Stored { get; set; }
+
+        public override void Load()
+        {
+            if (Stored is not null)
+            {
+                Set("Key", Stored);
+            }
+        }
+
         public void Change(string key, string value)
         {
             Set(key, value);
