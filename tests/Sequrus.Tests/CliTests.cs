@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Xunit;
 
@@ -93,7 +94,66 @@ public sealed class CliTests
         new SequrusCipher(_key).DecryptConnectionString(result.Output).Should().Be("{\"Note\": \"ąčę €\", \"Db\": \"secret\"}");
     }
 
-    private async Task<(int ExitCode, string Output, string Error)> Run(string stdin, string command, string? argument = null, string? keyList = null)
+    [Theory]
+    [Trait("Category", "Integration")]
+    [Trait("Priority", "High")]
+    [InlineData("'")]
+    [InlineData("\"")]
+    [InlineData("\n")]
+    public async Task Reencrypt_TokenAfterJsonEscape_IsRewritten(string before)
+    {
+        // System.Text.Json writes the quotes as \u0027 and \u0022, so a digit stands before the token in the raw file.
+        var oldKey = SequrusKey.Generate();
+        var json = JsonSerializer.Serialize($"Password={before}{new SequrusCipher(oldKey).Encrypt("secret")}");
+
+        var result = await Run(json, "reencrypt", keyList: $"{_key},{oldKey}");
+
+        result.ExitCode.Should().Be(0, result.Error);
+        new SequrusCipher(_key).DecryptConnectionString(JsonSerializer.Deserialize<string>(result.Output)!).Should().Be($"Password={before}secret");
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    [Trait("Priority", "High")]
+    public async Task Reencrypt_Utf16Input_FailsInsteadOfPassingOldTokensThrough()
+    {
+        // ASCII text in UTF-16 is ASCII bytes and zero bytes, so it survives the UTF-8 stdin of the helper.
+        var utf16 = Encoding.Latin1.GetString(Encoding.Unicode.GetBytes(new SequrusCipher(_key).Encrypt("secret")));
+
+        var result = await Run(utf16, "reencrypt");
+
+        result.ExitCode.Should().Be(1);
+        result.Output.Should().BeEmpty();
+        result.Error.Should().Contain("UTF-16");
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    [Trait("Priority", "High")]
+    public async Task Encrypt_InvalidUtf8ViaStdin_FailsInsteadOfChangingTheSecret()
+    {
+        var result = await Run("pàss", "encrypt", stdinEncoding: Encoding.Latin1);
+
+        result.ExitCode.Should().Be(1);
+        result.Output.Should().BeEmpty();
+        result.Error.Should().Contain("not valid UTF-8");
+    }
+
+    [Theory]
+    [Trait("Category", "Integration")]
+    [InlineData("")]
+    [InlineData("\n")]
+    public async Task Encrypt_EmptySecret_ExitsWithOne(string stdin)
+    {
+        var result = await Run(stdin, "encrypt");
+
+        result.ExitCode.Should().Be(1);
+        result.Output.Should().BeEmpty();
+        result.Error.Should().Contain("empty");
+    }
+
+    private async Task<(int ExitCode, string Output, string Error)> Run(
+        string stdin, string command, string? argument = null, string? keyList = null, Encoding? stdinEncoding = null)
     {
         var psi = new ProcessStartInfo("dotnet")
         {
@@ -101,7 +161,7 @@ public sealed class CliTests
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             // Without these, Process uses the console code page on Windows.
-            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardInputEncoding = stdinEncoding ?? new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };

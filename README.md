@@ -117,7 +117,9 @@ Secrets are never accepted as arguments, because arguments stay in shell history
 They are read from a hidden prompt, or from stdin when input is redirected.
 `encrypt` and `keygen --password` ask twice at the prompt and stop if the entries differ.
 Redirected stdin and stdout use UTF-8 on every platform, whatever the console code page.
-`reencrypt` passes the text around the tokens through byte for byte, in any encoding.
+A secret that is not valid UTF-8 is rejected, and `encrypt` rejects an empty secret.
+`reencrypt` passes the text around the tokens through byte for byte, in any ASCII-compatible encoding.
+UTF-16 input is rejected; convert it to UTF-8 first.
 
 ## Build and test
 

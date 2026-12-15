@@ -164,7 +164,9 @@ public sealed partial class SequrusCipher : ISequrus
     public string DecryptConnectionString(string connectionString)
     {
         ArgumentNullException.ThrowIfNull(connectionString);
-        return ReplaceTokens(connectionString, Decrypt);
+        return connectionString.Contains(PREFIX, StringComparison.Ordinal)
+            ? EmbeddedTokenRegex().Replace(connectionString, m => Decrypt(m.Value))
+            : connectionString;
     }
 
     /// <inheritdoc/>
@@ -181,11 +183,8 @@ public sealed partial class SequrusCipher : ISequrus
         }
     }
 
-    /// <summary>Applies <paramref name="replace"/> to every <c>sq1:</c> token in the text.</summary>
-    internal static string ReplaceTokens(string text, Func<string, string> replace) =>
-        text.Contains(PREFIX, StringComparison.Ordinal)
-            ? EmbeddedTokenRegex().Replace(text, m => replace(m.Value))
-            : text;
+    /// <summary>Re-encrypts every <c>sq1:</c> token in the raw text of a file, including tokens right after a JSON escape.</summary>
+    internal string ReencryptFileText(string text) => FileTokenRegex().Replace(text, m => Reencrypt(m.Value));
 
     private bool TryDecryptCore(string? ciphertext, [NotNullWhen(true)] out byte[]? plaintext)
     {
@@ -236,6 +235,11 @@ public sealed partial class SequrusCipher : ISequrus
     // The lookbehind keeps "xsq1:..." (part of another word) untouched.
     [GeneratedRegex(@"(?<![A-Za-z0-9_-])sq1:[A-Za-z0-9_-]+", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex EmbeddedTokenRegex();
+
+    // In raw JSON the character before a token can be an escape that ends in a letter or digit:
+    // System.Text.Json writes Password='sq1:...' as Password=\u0027sq1:...
+    [GeneratedRegex(@"(?:(?<![A-Za-z0-9_-])|(?<=\\(?:[bfnrt]|u[0-9A-Fa-f]{4})))sq1:[A-Za-z0-9_-]+", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex FileTokenRegex();
 
     private sealed class KeyEntry
     {

@@ -60,7 +60,15 @@ var suite = new CommandSet("sequrus")
         Run = rest =>
         {
             NoArguments(rest);
-            Console.WriteLine(SequrusCipher.FromEnvironment().Encrypt(ReadSecret("Secret: ", confirm: true)));
+            var cipher = SequrusCipher.FromEnvironment();
+            var secret = ReadSecret("Secret: ", confirm: true);
+            if (secret.Length == 0)
+            {
+                // Usually a failed command before the pipe; a token for an empty string would hide it.
+                throw new InvalidOperationException("The secret is empty; nothing was written.");
+            }
+
+            Console.WriteLine(cipher.Encrypt(secret));
         },
     },
     new Command("decrypt", "Decrypt an sq1: value")
@@ -83,7 +91,14 @@ var suite = new CommandSet("sequrus")
             // whatever its encoding (UTF-8 with or without BOM, a legacy code page).
             using var input = new StreamReader(Console.OpenStandardInput(), Encoding.Latin1, detectEncodingFromByteOrderMarks: false);
             using var output = new StreamWriter(Console.OpenStandardOutput(), Encoding.Latin1);
-            output.Write(SequrusCipher.ReplaceTokens(input.ReadToEnd(), cipher.Reencrypt));
+            var text = input.ReadToEnd();
+            // "sq1:" in UTF-16 bytes: the tokens would not be found and the old text would pass as re-encrypted.
+            if (text.Contains("s\0q\0" + "1\0:", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("The input is UTF-16; convert it to UTF-8 first. Nothing was written.");
+            }
+
+            output.Write(cipher.ReencryptFileText(text));
         },
     },
 };
@@ -120,8 +135,18 @@ static string ReadSecret(string prompt, bool confirm = false)
     if (Console.IsInputRedirected)
     {
         // Drop only the one trailing line break added by echo/heredoc; a secret may end with its own.
-        using var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        var text = reader.ReadToEnd();
+        using var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
+        string text;
+        try
+        {
+            text = reader.ReadToEnd();
+        }
+        catch (DecoderFallbackException)
+        {
+            // Replacement characters would silently change the secret. The original message names the bytes, so it is not shown.
+            throw new InvalidOperationException("The input is not valid UTF-8; nothing was written.");
+        }
+
         return text.EndsWith("\r\n", StringComparison.Ordinal) ? text[..^2]
             : text.EndsWith('\n') ? text[..^1]
             : text;
