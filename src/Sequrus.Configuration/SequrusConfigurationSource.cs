@@ -65,23 +65,42 @@ internal sealed class SequrusConfigurationProvider : ConfigurationProvider, IDis
         DecryptAll();
     }
 
+    public override void Set(string key, string? value)
+    {
+        var decrypted = DecryptValue(key, value);
+
+        // The next DecryptAll() replaces Data, so the wrapped sources must hold the value too.
+        // The setter of a root without providers throws.
+        if (_inner.Providers.Any())
+        {
+            _inner[key] = value;
+        }
+
+        base.Set(key, decrypted);
+    }
+
     private void DecryptAll()
     {
         var data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in _inner.AsEnumerable())
         {
-            try
-            {
-                data[key] = value is null ? null : _sequrus.DecryptConnectionString(value);
-            }
-            catch (CryptographicException ex)
-            {
-                // The configuration key name is not secret; the value is never included.
-                throw new CryptographicException($"Configuration value '{key}' cannot be decrypted.", ex);
-            }
+            data[key] = DecryptValue(key, value);
         }
 
         Data = data;
+    }
+
+    private string? DecryptValue(string key, string? value)
+    {
+        try
+        {
+            return value is null ? null : _sequrus.DecryptConnectionString(value);
+        }
+        catch (CryptographicException ex)
+        {
+            // The configuration key name is not secret; the value is never included.
+            throw new CryptographicException($"Configuration value '{key}' cannot be decrypted.", ex);
+        }
     }
 
     public void Dispose()

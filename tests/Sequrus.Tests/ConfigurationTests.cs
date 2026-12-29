@@ -102,6 +102,49 @@ public class ConfigurationTests
         config["Key"].Should().Be("v2");
     }
 
+    [Fact]
+    [Trait("Category", "Integration")]
+    [Trait("Priority", "High")]
+    public void ValueSetInCode_SurvivesReload()
+    {
+        var source = new ReloadableSource();
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Add(source).AddSequrus(_cipher).Build();
+
+        config["Plain"] = "set in code";
+        config["Secret"] = _cipher.Encrypt("s1");
+        config["Secret"].Should().Be("s1");
+        source.Provider.Change("Key", "v1");
+
+        config["Key"].Should().Be("v1");
+        config["Plain"].Should().Be("set in code");
+        config["Secret"].Should().Be("s1");
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public void UndecryptableValueSetInCode_ThrowsAndDoesNotBlockLaterReloads()
+    {
+        var source = new ReloadableSource();
+        var config = new ConfigurationBuilder().Add(source).AddSequrus(_cipher).Build();
+
+        config.Invoking(c => c["Bad"] = "sq1:AAAAAAAA").Should().Throw<CryptographicException>()
+            .Which.Message.Should().Contain("'Bad'");
+        source.Provider.Change("Key", "v1");
+
+        config["Key"].Should().Be("v1");
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public void ValueSetInCode_WithoutWrappedSources_IsReadBack()
+    {
+        var config = new ConfigurationBuilder().AddSequrus(_cipher).Build();
+
+        config["Key"] = "v";
+
+        config["Key"].Should().Be("v");
+    }
+
     private sealed class ReloadableSource : IConfigurationSource
     {
         public ReloadableProvider Provider { get; } = new();

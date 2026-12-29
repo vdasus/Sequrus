@@ -89,6 +89,8 @@ Every `sq1:` token in the sources added before `AddSequrus()` is decrypted on bu
 `IConfigurationRoot.Reload()` reads those sources again; it throws if a value cannot be decrypted.
 A value that cannot be decrypted throws `CryptographicException` at startup; the message names the
 configuration key, never the value. If such a value appears on reload, the last good configuration is kept.
+A value set in code after `AddSequrus()` (`builder.Configuration["Key"] = ...`) is also written to those sources,
+so it is decrypted the same way and survives a reload whenever it would without Sequrus.
 A plain value that happens to contain an `sq1:` token (for example a password starting with `sq1:`) is
 treated as encrypted, so encrypt such values too.
 
